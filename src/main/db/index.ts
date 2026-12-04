@@ -51,6 +51,10 @@ export function initSchema(): void {
   if (!schemaPath) throw new Error('找不到数据库 schema.sql')
   const schema = readFileSync(schemaPath, 'utf-8')
   db.exec(schema)
+  const glossaryColumns = db.pragma('table_info(glossary)') as { name: string }[]
+  if (!glossaryColumns.some(column => column.name === 'aliases')) {
+    db.exec("ALTER TABLE glossary ADD COLUMN aliases TEXT NOT NULL DEFAULT ''")
+  }
 
   const paragraphColumns = db.pragma('table_info(paragraph)') as { name: string }[]
   if (!paragraphColumns.some((column) => column.name === 'sort_order')) {

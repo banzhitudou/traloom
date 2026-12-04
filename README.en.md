@@ -81,6 +81,7 @@ Trials call your model provider and may cost money. Line-break cleanup works wit
 Find places that may need attention after a book has already been translated, not just while writing its first draft.
 
 - Build a project glossary manually, with categories for names, places, technical terms, and more.
+- Add alternate source spellings or names in another language to the same entry. They share one standard translation and are included in search and consistency checks.
 - See source occurrence counts and filter entries with translations that do not use the standard term.
 - Review highlighted source terms and identifiable old translations before individual or batch replacement.
 - Edit a glossary entry directly from the consistency-check workflow.

@@ -3,7 +3,7 @@ import { api } from '@renderer/lib/ipc'
 import ReferenceSettings from '../Workbench/ReferenceSettings'
 import OcrSettings from '../Workbench/OcrSettings'
 import type { LlmConfig, AiTask } from '@shared/types'
-import { VISION_OCR_NOTICE } from '@shared/vision-ocr'
+import { describeVisionTest, VISION_OCR_NOTICE, VISION_TEST_TEXT } from '@shared/vision-ocr'
 
 interface Props {
   onBack: () => void
@@ -75,6 +75,8 @@ export default function Settings({ onBack }: Props) {
   const [busy, setBusy] = useState(false)
   const [testMsg, setTestMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [testMsgCopied, setTestMsgCopied] = useState(false)
+  const [visionTesting, setVisionTesting] = useState(false)
+  const [visionTest, setVisionTest] = useState<(ReturnType<typeof describeVisionTest> & { text?: string; error?: string }) | null>(null)
   const [assignment, setAssignment] = useState<Record<string, number>>({})
 
   const refresh = async () => {
@@ -205,15 +207,23 @@ export default function Settings({ onBack }: Props) {
         {/* 用途分配 */}
         <p role="note" className="mb-3 border-l-2 border-amber-500 bg-amber-50 p-3 text-sm text-amber-800">{VISION_OCR_NOTICE}</p>
         <div className="mb-5 flex flex-wrap items-center gap-3 text-sm"><button type="button" disabled={busy} className="rounded border px-3 py-2 disabled:opacity-40" onClick={() => { void (async () => {
-          setBusy(true); setTestMsg(null)
+          setBusy(true); setVisionTesting(true); setVisionTest(null)
           try {
             const canvas = document.createElement('canvas'); canvas.width = 700; canvas.height = 160
-            const ctx = canvas.getContext('2d')!; ctx.fillStyle='white';ctx.fillRect(0,0,700,160);ctx.fillStyle='black';ctx.font='48px sans-serif';ctx.fillText('Traloom 2468',40,100)
+            const ctx = canvas.getContext('2d')!; ctx.fillStyle='white';ctx.fillRect(0,0,700,160);ctx.fillStyle='black';ctx.font='48px sans-serif';ctx.fillText(VISION_TEST_TEXT,40,100)
             const result = await api.recognizeVision({pageIdx:0,rotation:0,test:true,crops:[{dataUrl:canvas.toDataURL('image/png'),box:{left:0,top:0,width:1,height:1}}]})
-            setTestMsg({ok:!!result.ok && !!result.text?.includes('2468'),text:result.ok ? `视觉测试返回：${result.text}` : result.error || '视觉测试失败'})
-          } catch(error) { setTestMsg({ok:false,text:String(error)}) }
-          finally {setBusy(false)}
-        })() }}>测试图片识别</button><span className="text-neutral-500">使用“AI 视觉识别”分配的模型，仅上传软件生成的测试图，可能收费。</span>{testMsg && !editing && <span role="status" className={testMsg.ok ? 'text-emerald-700' : 'text-red-700'}>{testMsg.text}</span>}</div>
+            setVisionTest({...describeVisionTest(result), text:result.text, error:result.error})
+          } catch(error) { const message = error instanceof Error ? error.message : String(error); setVisionTest({...describeVisionTest({ok:false,error:message}),error:message}) }
+          finally {setBusy(false);setVisionTesting(false)}
+        })() }}>{visionTesting ? '正在测试图片识别…' : '测试图片识别'}</button><span className="text-neutral-500">使用“AI 视觉识别”分配的模型，仅上传软件生成的测试图，可能收费。</span></div>
+        {visionTesting && <p role="status" className="mb-4 text-sm text-blue-700">正在等待确认或模型返回结果，请稍候。</p>}
+        {visionTest && <div role="status" className={`mb-5 border-l-4 p-3 text-sm ${visionTest.status === 'success' ? 'border-emerald-500 bg-emerald-50 text-emerald-900' : visionTest.status === 'warning' ? 'border-amber-500 bg-amber-50 text-amber-900' : visionTest.status === 'cancelled' ? 'border-neutral-400 bg-neutral-100 text-neutral-700' : 'border-red-500 bg-red-50 text-red-900'}`}>
+          <p className="font-medium">{visionTest.title}</p>
+          <p className="mt-1">{visionTest.message}</p>
+          {visionTest.status !== 'cancelled' && <p className="mt-2">测试图文字：{VISION_TEST_TEXT}</p>}
+          {visionTest.text && <p className="mt-1 whitespace-pre-wrap break-words">实际识别：{visionTest.text}</p>}
+          {visionTest.error && visionTest.status !== 'cancelled' && <details className="mt-2"><summary className="cursor-pointer">查看错误详情</summary><pre className="mt-1 whitespace-pre-wrap break-words">{visionTest.error}</pre></details>}
+        </div>}
         {configs.length > 0 && (
           <div className="mb-6 rounded bg-white p-4 shadow">
             <h3 className="mb-3 font-medium">用途分配（哪个任务用哪个模型）</h3>

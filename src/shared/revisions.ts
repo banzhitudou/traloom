@@ -44,7 +44,7 @@ export interface RestoreRevisionParams {
 export const REVISION_FIELDS: Record<string, string> = {
   en_text: '原文', zh_text: '译文', status: '状态', bbox_json: '坐标区域',
   sort_order: '段落顺序', page_idx: 'PDF 页码', type: '段落类型',
-  content: '备注／文档', en: '外文术语', zh: '标准译名', category: '分类', note: '备注', value: '项目内容', previous_zh: '替换前译文'
+  content: '备注／文档', en: '外文术语', aliases: '其他原文写法', zh: '标准译名', category: '分类', note: '备注', value: '项目内容', previous_zh: '替换前译文'
 }
 export const REVISION_SOURCES: Record<RevisionSource, string> = { human: '人工操作', ai: 'AI 生成', import: '导入', unknown: '来源未知' }
 export function changedRevisionFields(entry: Pick<RevisionEntry, 'before' | 'after'>): string[] {

@@ -1,4 +1,4 @@
-import { checkGlossaryConsistency, countIndependentTerm, type GlossaryAcceptance, type GlossaryConsistencyMatch, type GlossaryConsistencyAction } from './glossary-check'
+import { checkGlossaryConsistency, countGlossaryOccurrences, sourceTerms, type GlossaryAcceptance, type GlossaryConsistencyMatch, type GlossaryConsistencyAction } from './glossary-check'
 import type { GlossaryEntry, Paragraph } from './types'
 
 export type GlossaryAuditState = 'different' | 'uncertain' | 'untranslated'
@@ -32,11 +32,12 @@ export function auditGlossary(
   const termOccurrences: Record<number, number> = {}
   for (const entry of entries) {
     const matches = checkGlossaryConsistency(paragraphs, entry, acceptances, entries)
-    termOccurrences[entry.id] = matches.reduce((count, match) => count + countIndependentTerm(match.paragraph.enText, entry.en, entries), 0)
+    termOccurrences[entry.id] = matches.reduce((count, match) => count + countGlossaryOccurrences(match.paragraph.enText, entry, entries), 0)
     if (matches.length) matchedTermCount++
     const standards = matches.filter(match => match.state === 'standard').length
     standardCount += standards
-    const ambiguousTerm = entries.some(other => other.id !== entry.id && other.en.normalize('NFC').toLowerCase() === entry.en.normalize('NFC').toLowerCase() && other.zh !== entry.zh)
+    const spellings = new Set(sourceTerms(entry).map(term => term.normalize('NFC').replace(/\s+/gu, ' ').toLocaleLowerCase()))
+    const ambiguousTerm = entries.some(other => other.id !== entry.id && other.zh !== entry.zh && sourceTerms(other).some(term => spellings.has(term.normalize('NFC').replace(/\s+/gu, ' ').toLocaleLowerCase())))
     const problems: GlossaryAuditMatch[] = matches.filter(match => match.state !== 'standard' && match.state !== 'accepted').map(match => {
       const oldTranslations = [...new Set([
         ...(history[entry.id] ?? []).filter(old => old && old !== entry.zh && match.paragraph.zhText.includes(old)),

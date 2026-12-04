@@ -10,7 +10,7 @@ const emptyContextId = createHash('sha256').update(emptyEnvironment).digest('hex
 
 function environment(db: Database): string {
   const meta = db.prepare("SELECT key, value FROM project_meta WHERE key IN ('book_title','src_lang','tgt_lang','style_guide_text','pdf_path','json_path','name_dict_csv_path','place_dict_xlsx_path') ORDER BY key").all()
-  const glossary = db.prepare('SELECT id, category, en, zh, note FROM glossary ORDER BY id').all()
+  const glossary = db.prepare('SELECT id, category, en, zh, note, aliases FROM glossary ORDER BY id').all()
   return JSON.stringify({ meta, glossary })
 }
 
@@ -60,7 +60,7 @@ export function initializeRevisionHistory(db: Database): void {
   const newIdentity = (kind: string, id: string) => `INSERT INTO revision_identity(uuid,kind,entity_id) SELECT lower(hex(randomblob(16))),'${kind}',CAST(${id} AS TEXT) WHERE NOT EXISTS (SELECT 1 FROM revision_identity WHERE kind='${kind}' AND entity_id=CAST(${id} AS TEXT) AND active=1);`
   const tables = [
     { table: 'paragraph', kind: 'paragraph', key: 'id', json: paragraphJson, seq: sequence, nearby: neighbors, name: '翻译段', watched: '' },
-    { table: 'glossary', kind: 'glossary', key: 'id', json: (r: string) => `json_object('id',${r}.id,'en',${r}.en,'zh',${r}.zh,'category',${r}.category,'note',${r}.note)`, name: '项目术语', watched: '' },
+    { table: 'glossary', kind: 'glossary', key: 'id', json: (r: string) => `json_object('id',${r}.id,'en',${r}.en,'zh',${r}.zh,'category',${r}.category,'note',${r}.note,'aliases',${r}.aliases)`, name: '项目术语', watched: '' },
     { table: 'project_document', kind: 'document', key: 'id', json: (r: string) => `json_object('id',${r}.id,'path',${r}.path,'title',${r}.title,'kind',${r}.kind,'content',${r}.content)`, name: '项目文档', watched: '' },
     { table: 'project_meta', kind: 'project', key: 'key', json: (r: string) => `json_object('key',${r}.key,'value',${r}.value)`, name: '项目内容', watched: "IN ('book_title','src_lang','tgt_lang','style_guide_text','project_note')" }
   ]

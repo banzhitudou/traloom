@@ -6,6 +6,23 @@ const term = (id: number, en: string, zh: string): GlossaryEntry => ({ id, en, z
 const paragraph = (id: number, enText: string, zhText: string): Paragraph => ({ id, pageIdx: 0, type: 'paragraph', enText, zhText, status: zhText ? 'doing' : 'todo', bboxJson: '[]', rawBlock: '{}' })
 
 describe('whole project glossary audit', () => {
+  it('groups spelling and language variants under the same entry and counts each occurrence once', () => {
+    const entries = [
+      { ...term(1, 'Gruyère', '格鲁耶尔奶酪'), aliases: 'gruyere\n GRUYERE\nGruyère' },
+      { ...term(2, 'edam', '埃丹奶酪'), aliases: 'eidam' },
+      { ...term(3, 'nutrient', '营养素'), aliases: 'nutrients' }
+    ]
+    const report = auditGlossary([
+      paragraph(1, 'Gruyère and gruyere', '格鲁耶尔奶酪和格鲁耶尔奶酪'),
+      paragraph(2, 'EIDAM', '伊丹奶酪'),
+      paragraph(3, 'edam', '埃丹奶酪'),
+      paragraph(4, 'nutrients', '营养素')
+    ], entries)
+    expect(report.termOccurrences).toEqual({ 1: 2, 2: 2, 3: 1 })
+    expect(report.groups).toHaveLength(1)
+    expect(report.groups[0].entry.id).toBe(2)
+    expect(report.groups[0].matches[0]).toMatchObject({ paragraph: { id: 2 }, oldTranslations: ['伊丹奶酪'] })
+  })
   it('includes occurrence counts for consistent, inconsistent and unused terms', () => {
     const report = auditGlossary([paragraph(1, 'Rice and rice.', '大米和大米。'), paragraph(2, 'ricepaper', '米纸')], [term(1, 'rice', '大米'), term(2, 'maize', '玉米')])
     expect(report.termOccurrences).toEqual({ 1: 2, 2: 0 })

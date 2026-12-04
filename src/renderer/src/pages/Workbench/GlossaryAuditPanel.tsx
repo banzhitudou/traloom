@@ -1,3 +1,4 @@
+import { sourceTerms } from '@shared/glossary-check'
 import { useEffect, useState } from 'react'
 import { Pencil } from 'lucide-react'
 import { api } from '@renderer/lib/ipc'
@@ -49,7 +50,7 @@ export default function GlossaryAuditPanel({ bookLabel, onClose, onOpenTerm, onE
 
   const all = report?.groups.flatMap(group => group.matches.map(match => ({ group, match, key: keyOf(group, match) }))) ?? []
   const visible = all.filter(({ group, match }) => (filter === 'all' || match.auditState === filter) &&
-    (!query.trim() || `${group.entry.en} ${group.entry.zh} ${group.entry.category} ${match.oldTranslations.join(' ')}`.toLowerCase().includes(query.trim().toLowerCase())))
+    (!query.trim() || `${sourceTerms(group.entry).join(' ')} ${group.entry.zh} ${group.entry.category} ${match.oldTranslations.join(' ')}`.toLowerCase().includes(query.trim().toLowerCase())))
   const chosen = all.filter(row => selected.has(row.key))
   const oldName = (key: string, match: GlossaryAuditMatch) => oldNames[key] ?? (match.oldTranslations.length === 1 ? match.oldTranslations[0] : '')
   const counts = { different: 0, uncertain: 0, untranslated: 0 }
@@ -170,7 +171,7 @@ export default function GlossaryAuditPanel({ bookLabel, onClose, onOpenTerm, onE
               <button type="button" onClick={() => onSelectParagraph?.(match.paragraph.id)} className="text-blue-700 hover:underline">{formatParagraphNumbers(match.sequence, match.paragraph.id)} · PDF {match.paragraph.pageIdx + 1}{bookLabel(match.paragraph.pageIdx)}</button>
               <span className={match.auditState === 'different' ? 'text-red-700' : 'text-neutral-500'}>{LABELS[match.auditState]}</span>
             </div>
-            <p className="selectable mt-2 whitespace-pre-wrap break-words text-xs leading-relaxed text-neutral-600"><HighlightedTerm text={match.paragraph.enText} terms={[group.entry.en]} source /></p>
+            <p className="selectable mt-2 whitespace-pre-wrap break-words text-xs leading-relaxed text-neutral-600"><HighlightedTerm text={match.paragraph.enText} terms={sourceTerms(group.entry)} source /></p>
             <p onMouseUp={event => {
               const selection = window.getSelection()
               if (selection && !selection.isCollapsed && selection.anchorNode && selection.focusNode &&

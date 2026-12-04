@@ -2,7 +2,7 @@ import { recordedIpc as ipcMain } from './recorded-ipc'
 import { getDb } from '../db'
 import { reloadGlossaryFromDatabase } from '../services/glossary-service'
 import { lookupOfflineDictionary } from '../services/reader-vocabulary'
-import { containsWholeTerm, countIndependentTerm, isGlossaryAccepted, type GlossaryAcceptance } from '../../shared/glossary-check'
+import { containsWholeTerm, countIndependentTerm, countGlossaryOccurrences, sourceTerms, isGlossaryAccepted, type GlossaryAcceptance } from '../../shared/glossary-check'
 import { replaceOldTranslations } from '../../shared/glossary-presentation'
 import type { GlossaryConsistencyAction } from '../../shared/glossary-check'
 import { auditGlossary, type GlossaryAuditApply } from '../../shared/glossary-audit'
@@ -21,6 +21,7 @@ interface GlossaryRow {
   en: string
   zh: string
   note: string
+  aliases?: string
 }
 
 interface ImpactRow {
@@ -35,6 +36,7 @@ interface ImpactRow {
   previous_zh: string | null
   old_en: string
   new_en: string
+  aliases?: string
   old_zh: string
   new_zh: string
 }
@@ -45,7 +47,8 @@ function toGlossaryEntry(row: GlossaryRow): GlossaryEntry {
     category: row.category,
     en: row.en,
     zh: row.zh,
-    note: row.note
+    note: row.note,
+    aliases: row.aliases ?? ''
   }
 }
 
@@ -61,7 +64,8 @@ function normalizeInput(input: GlossaryInput): GlossaryInput {
     en: String(input.en ?? '').trim(),
     zh: String(input.zh ?? '').trim(),
     category: String(input.category ?? '').trim() || '其他',
-    note: String(input.note ?? '').trim()
+    note: String(input.note ?? '').trim(),
+    aliases: sourceTerms({ en: String(input.en ?? ''), aliases: typeof input.aliases === 'string' ? input.aliases : '' }).slice(1).join('\n')
   }
 }
 
@@ -70,7 +74,7 @@ function createImpactRows(changeId: number, englishTerms: string[]): number {
   const terms = [...new Set(englishTerms.map((term) => term.trim()).filter(Boolean))]
   if (terms.length === 0) return 0
   const paragraphs = db.prepare('SELECT id, en_text FROM paragraph ORDER BY id').all() as { id: number; en_text: string }[]
-  const entries = db.prepare('SELECT en FROM glossary').all() as { en: string }[]
+  const entries = db.prepare('SELECT en, aliases FROM glossary').all() as { en: string }[]
   const insert = db.prepare(
     'INSERT OR IGNORE INTO glossary_review (change_id, paragraph_id) VALUES (?, ?)'
   )
@@ -86,7 +90,7 @@ function impactRows(changeId: number): ImpactRow[] {
   return getDb().prepare(
     `SELECT r.id, r.change_id, r.paragraph_id, r.status AS review_status, r.previous_zh,
             p.page_idx, p.en_text, p.zh_text, p.status AS paragraph_status,
-            c.old_en, c.new_en, c.old_zh, c.new_zh
+            c.old_en, c.new_en, c.old_zh, c.new_zh, (SELECT aliases FROM glossary WHERE id = c.glossary_id AND en = c.new_en) AS aliases
        FROM glossary_review r
        JOIN paragraph p ON p.id = r.paragraph_id
        JOIN glossary_change c ON c.id = r.change_id
@@ -107,6 +111,7 @@ function toImpact(row: ImpactRow): GlossaryImpact {
     reviewStatus: row.review_status as GlossaryReviewStatus,
     oldEn: row.old_en,
     newEn: row.new_en,
+    aliases: row.aliases ?? '',
     oldZh: row.old_zh,
     newZh: row.new_zh,
     canReplace: Boolean(row.old_zh && row.new_zh && row.old_zh !== row.new_zh && row.zh_text.includes(row.old_zh)),
@@ -118,7 +123,7 @@ function getImpactById(id: number): ImpactRow | undefined {
   return getDb().prepare(
     `SELECT r.id, r.change_id, r.paragraph_id, r.status AS review_status, r.previous_zh,
             p.page_idx, p.en_text, p.zh_text, p.status AS paragraph_status,
-            c.old_en, c.new_en, c.old_zh, c.new_zh
+            c.old_en, c.new_en, c.old_zh, c.new_zh, (SELECT aliases FROM glossary WHERE id = c.glossary_id AND en = c.new_en) AS aliases
        FROM glossary_review r
        JOIN paragraph p ON p.id = r.paragraph_id
        JOIN glossary_change c ON c.id = r.change_id
@@ -132,14 +137,14 @@ export function registerGlossaryHandlers(): void {
     try {
       const db = getDb()
       const result = db.transaction(() => {
-        const entry = db.prepare('SELECT id, en, zh FROM glossary WHERE id = ?').get(params.entry.id) as GlossaryEntry | undefined
+        const entry = db.prepare('SELECT id, en, zh, aliases FROM glossary WHERE id = ?').get(params.entry.id) as GlossaryEntry | undefined
         if (!entry || entry.en !== params.entry.en || entry.zh !== params.entry.zh) throw new Error('术语已变化，请重新检查。')
         const snapshots = params.paragraphs ?? (params.paragraph ? [params.paragraph] : [])
         if (!snapshots.length || new Set(snapshots.map(row => row.id)).size !== snapshots.length) throw new Error('请选择不重复的翻译段。')
         for (const snapshot of snapshots) {
           const paragraph = db.prepare('SELECT id, en_text AS enText, zh_text AS zhText FROM paragraph WHERE id = ?').get(snapshot.id) as Paragraph | undefined
           if (!paragraph || paragraph.enText !== snapshot.enText || paragraph.zhText !== snapshot.zhText) throw new Error('翻译段已变化，请重新检查。')
-          if (typeof params.accepted !== 'boolean' || !paragraph.zhText.trim() || !containsWholeTerm(paragraph.enText, entry.en)) throw new Error('没有可认可的译文。')
+          if (typeof params.accepted !== 'boolean' || !paragraph.zhText.trim() || !sourceTerms(entry).some(term => containsWholeTerm(paragraph.enText, term))) throw new Error('没有可认可的译文。')
           if (params.accepted) {
             db.prepare('INSERT INTO glossary_acceptance(glossary_id, paragraph_id, en, zh, en_text, zh_text) VALUES(?, ?, ?, ?, ?, ?) ON CONFLICT(glossary_id, paragraph_id) DO UPDATE SET en=excluded.en, zh=excluded.zh, en_text=excluded.en_text, zh_text=excluded.zh_text, created_at=datetime(\'now\')').run(entry.id, paragraph.id, entry.en, entry.zh, paragraph.enText, paragraph.zhText)
           } else {
@@ -154,7 +159,7 @@ export function registerGlossaryHandlers(): void {
   })
   ipcMain.handle('glossary:audit', async () => {
     const db = getDb()
-    const entries = db.prepare('SELECT id, en, zh, category, note FROM glossary ORDER BY category, en, id').all() as GlossaryEntry[]
+    const entries = db.prepare('SELECT id, en, zh, category, note, aliases FROM glossary ORDER BY category, en, id').all() as GlossaryEntry[]
     const paragraphs = db.prepare('SELECT id, page_idx AS pageIdx, type, en_text AS enText, zh_text AS zhText, status, bbox_json AS bboxJson, raw_block AS rawBlock FROM paragraph ORDER BY page_idx, sort_order, id').all() as Paragraph[]
     const rows = db.prepare("SELECT glossary_id, old_zh FROM glossary_change WHERE trim(old_zh) <> '' ORDER BY id DESC").all() as { glossary_id: number; old_zh: string }[]
     const history: Record<number, string[]> = {}
@@ -169,7 +174,7 @@ export function registerGlossaryHandlers(): void {
       const result = db.transaction(() => {
         const snapshots = new Map<number, { id: number; en_text: string; zh_text: string; status: string }>()
         const requests = params.requests.map(request => {
-          const entry = db.prepare('SELECT id, en, zh FROM glossary WHERE id = ?').get(request.entry.id) as GlossaryRow | undefined
+          const entry = db.prepare('SELECT id, en, zh, aliases FROM glossary WHERE id = ?').get(request.entry.id) as GlossaryRow | undefined
           if (!entry || entry.en !== request.entry.en || entry.zh !== request.entry.zh) throw new Error('术语已发生变化，请重新检查。')
           const oldZh = request.oldZh?.trim() ?? ''
           if (params.action === 'replace' && (!oldZh || oldZh === entry.zh)) throw new Error('请先确认每处需要替换的旧译名。')
@@ -179,7 +184,7 @@ export function registerGlossaryHandlers(): void {
             ids.add(snapshot.id)
             const row = snapshots.get(snapshot.id) ?? db.prepare('SELECT id, en_text, zh_text, status FROM paragraph WHERE id = ?').get(snapshot.id) as { id: number; en_text: string; zh_text: string; status: string } | undefined
             if (!row || row.en_text !== snapshot.enText || row.zh_text !== snapshot.zhText || row.status !== snapshot.status) throw new Error('翻译段已发生变化，请重新检查后操作。')
-            if (!countIndependentTerm(row.en_text, entry.en, db.prepare('SELECT en FROM glossary').all() as { en: string }[])) throw new Error('此处术语已由完整词组覆盖，请重新检查。')
+            if (!countGlossaryOccurrences(row.en_text, entry, db.prepare('SELECT en, aliases FROM glossary').all() as { en: string }[])) throw new Error('此处术语已由完整词组覆盖，请重新检查。')
             if (params.action === 'replace' && isGlossaryAccepted({ id: row.id, enText: row.en_text, zhText: row.zh_text }, entry, glossaryAcceptances())) throw new Error('此处译名已认可，请先取消认可后再替换。')
             if (params.action === 'replace' && replaceOldTranslations(row.zh_text, [oldZh], entry.zh) === row.zh_text) throw new Error('旧译名已不在译文中，请重新检查。')
             snapshots.set(row.id, row)
@@ -230,7 +235,7 @@ export function registerGlossaryHandlers(): void {
     try {
       const db = getDb()
       const result = db.transaction(() => {
-        const entry = db.prepare('SELECT id, en, zh FROM glossary WHERE id = ?').get(params.entry.id) as GlossaryRow | undefined
+        const entry = db.prepare('SELECT id, en, zh, aliases FROM glossary WHERE id = ?').get(params.entry.id) as GlossaryRow | undefined
         if (!entry || entry.en !== params.entry.en || entry.zh !== params.entry.zh) throw new Error('术语已发生变化，请重新检查。')
         if (!['replace', 'review', 'doing'].includes(params.action)) throw new Error('无效的批量操作。')
         const oldZh = params.oldZh?.trim() ?? ''
@@ -241,7 +246,7 @@ export function registerGlossaryHandlers(): void {
           ids.add(snapshot.id)
           const row = db.prepare('SELECT id, en_text, zh_text, status FROM paragraph WHERE id = ?').get(snapshot.id) as { id: number; en_text: string; zh_text: string; status: string } | undefined
           if (!row || row.en_text !== snapshot.enText || row.zh_text !== snapshot.zhText || row.status !== snapshot.status) throw new Error('翻译段已发生变化，请重新检查后操作。')
-          if (!countIndependentTerm(row.en_text, entry.en, db.prepare('SELECT en FROM glossary').all() as { en: string }[])) throw new Error('此处术语已由完整词组覆盖，请重新检查。')
+          if (!countGlossaryOccurrences(row.en_text, entry, db.prepare('SELECT en, aliases FROM glossary').all() as { en: string }[])) throw new Error('此处术语已由完整词组覆盖，请重新检查。')
           if (params.action === 'replace' && isGlossaryAccepted({ id: row.id, enText: row.en_text, zhText: row.zh_text }, entry, glossaryAcceptances())) throw new Error('此处译名已认可，请先取消认可后再替换。')
           return row
         })
@@ -268,8 +273,8 @@ export function registerGlossaryHandlers(): void {
   ipcMain.handle('glossary:search', async (_event, query: string) => {
     const pattern = `%${String(query ?? '').trim()}%`
     const rows = getDb().prepare(
-      'SELECT id, category, en, zh, note FROM glossary WHERE en LIKE ? OR zh LIKE ? ORDER BY en LIMIT 50'
-    ).all(pattern, pattern) as GlossaryRow[]
+      'SELECT id, category, en, zh, note, aliases FROM glossary WHERE en LIKE ? OR zh LIKE ? OR aliases LIKE ? ORDER BY en LIMIT 50'
+    ).all(pattern, pattern, pattern) as GlossaryRow[]
     return rows.map(toGlossaryEntry)
   })
 
@@ -279,9 +284,9 @@ export function registerGlossaryHandlers(): void {
     const clauses: string[] = []
     const values: string[] = []
     if (query) {
-      clauses.push('(en LIKE ? OR zh LIKE ? OR note LIKE ?)')
+      clauses.push('(en LIKE ? OR zh LIKE ? OR aliases LIKE ? OR note LIKE ?)')
       const pattern = `%${query}%`
-      values.push(pattern, pattern, pattern)
+      values.push(pattern, pattern, pattern, pattern)
     }
     if (category) {
       clauses.push('category = ?')
@@ -289,7 +294,7 @@ export function registerGlossaryHandlers(): void {
     }
     const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : ''
     const rows = getDb().prepare(
-      `SELECT id, category, en, zh, note FROM glossary ${where} ORDER BY category, en LIMIT 1000`
+      `SELECT id, category, en, zh, note, aliases FROM glossary ${where} ORDER BY category, en LIMIT 1000`
     ).all(...values) as GlossaryRow[]
     return rows.map(toGlossaryEntry)
   })
@@ -308,19 +313,19 @@ export function registerGlossaryHandlers(): void {
       const db = getDb()
       const result = db.transaction(() => {
         const inserted = db.prepare(
-          'INSERT INTO glossary (category, en, zh, note) VALUES (?, ?, ?, ?)'
-        ).run(input.category, input.en, input.zh, input.note)
+          'INSERT INTO glossary (category, en, zh, note, aliases) VALUES (?, ?, ?, ?, ?)'
+        ).run(input.category, input.en, input.zh, input.note, input.aliases ?? '')
         const id = Number(inserted.lastInsertRowid)
         const changed = db.prepare(
           `INSERT INTO glossary_change (glossary_id, action, new_en, new_zh)
            VALUES (?, 'create', ?, ?)`
         ).run(id, input.en, input.zh)
         const changeId = Number(changed.lastInsertRowid)
-        const impactCount = createImpactRows(changeId, [input.en])
+        const impactCount = createImpactRows(changeId, sourceTerms(input))
         return { id, changeId, impactCount }
       })()
       refreshGlossaryCache()
-      const row = db.prepare('SELECT id, category, en, zh, note FROM glossary WHERE id = ?').get(result.id) as GlossaryRow
+      const row = db.prepare('SELECT id, category, en, zh, note, aliases FROM glossary WHERE id = ?').get(result.id) as GlossaryRow
       return { ok: true, entry: toGlossaryEntry(row), changeId: result.changeId, impactCount: result.impactCount }
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) }
@@ -332,14 +337,14 @@ export function registerGlossaryHandlers(): void {
       const input = normalizeInput(params.input)
       if (!input.en || !input.zh) return { ok: false, error: '外文术语和中文译名不能为空。' }
       const db = getDb()
-      const old = db.prepare('SELECT id, category, en, zh, note FROM glossary WHERE id = ?').get(params.id) as GlossaryRow | undefined
+      const old = db.prepare('SELECT id, category, en, zh, note, aliases FROM glossary WHERE id = ?').get(params.id) as GlossaryRow | undefined
       if (!old) return { ok: false, error: '术语不存在或已经删除。' }
 
-      const termChanged = old.en !== input.en || old.zh !== input.zh
+      const termChanged = old.en !== input.en || old.zh !== input.zh || old.aliases !== input.aliases
       const result = db.transaction(() => {
         db.prepare(
-          'UPDATE glossary SET category = ?, en = ?, zh = ?, note = ? WHERE id = ?'
-        ).run(input.category, input.en, input.zh, input.note, params.id)
+          'UPDATE glossary SET category = ?, en = ?, zh = ?, note = ?, aliases = ? WHERE id = ?'
+        ).run(input.category, input.en, input.zh, input.note, input.aliases ?? '', params.id)
         if (!termChanged) return { changeId: undefined, impactCount: 0 }
         const changed = db.prepare(
           `INSERT INTO glossary_change (glossary_id, action, old_en, new_en, old_zh, new_zh)
@@ -348,11 +353,11 @@ export function registerGlossaryHandlers(): void {
         const changeId = Number(changed.lastInsertRowid)
         return {
           changeId,
-          impactCount: createImpactRows(changeId, [old.en, input.en])
+          impactCount: createImpactRows(changeId, old.en !== input.en || old.zh !== input.zh ? [...sourceTerms(old), ...sourceTerms(input)] : sourceTerms(input).filter(term => !sourceTerms(old).includes(term)))
         }
       })()
       refreshGlossaryCache()
-      const row = db.prepare('SELECT id, category, en, zh, note FROM glossary WHERE id = ?').get(params.id) as GlossaryRow
+      const row = db.prepare('SELECT id, category, en, zh, note, aliases FROM glossary WHERE id = ?').get(params.id) as GlossaryRow
       return { ok: true, entry: toGlossaryEntry(row), ...result }
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) }
@@ -362,7 +367,7 @@ export function registerGlossaryHandlers(): void {
   ipcMain.handle('glossary:delete', async (_event, id: number) => {
     try {
       const db = getDb()
-      const old = db.prepare('SELECT id, category, en, zh, note FROM glossary WHERE id = ?').get(id) as GlossaryRow | undefined
+      const old = db.prepare('SELECT id, category, en, zh, note, aliases FROM glossary WHERE id = ?').get(id) as GlossaryRow | undefined
       if (!old) return { ok: false, error: '术语不存在或已经删除。' }
       db.transaction(() => {
         db.prepare(

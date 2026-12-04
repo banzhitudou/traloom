@@ -21,7 +21,7 @@ async function main() {
   db.pragma('journal_mode=WAL')
   db.exec(`INSERT INTO paragraph(id,page_idx,type,en_text,zh_text,status,sort_order) VALUES(1,0,'paragraph','A small garden.','一座小花园。','done',1);
     INSERT INTO paragraph_note VALUES(1,'编辑备注');
-    INSERT INTO glossary VALUES(1,'术语','garden','花园','');
+    INSERT INTO glossary (id,category,en,zh,note) VALUES(1,'术语','garden','花园','');
     INSERT INTO project_meta VALUES('book_title','Test book'),('project_note','项目备注'),('pdf_path','source.pdf'),('draft_md_path','draft.md'),('json_path','missing.json');`)
   initializeRevisionHistory(db)
   const tables = ['paragraph', 'paragraph_note', 'glossary', 'revision_event', 'revision_environment', 'revision_identity']

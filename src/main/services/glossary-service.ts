@@ -5,6 +5,7 @@
  * 来源：《技术方案文档》第 6.2 节、决策③。
  */
 import type { GlossaryEntry, TermConflict } from '@shared/types'
+import { sourceTerms } from '../../shared/glossary-check'
 import type { Database } from 'better-sqlite3'
 
 /** 全部术语（启动时载入内存，几百条不大） */
@@ -17,7 +18,7 @@ export function loadGlossary(terms: GlossaryEntry[]): void {
 /** 从当前项目库重新载入，确保项目切换和术语修改后 AI 使用最新术语。 */
 export function reloadGlossaryFromDatabase(db: Database): number {
   const terms = db.prepare(
-    'SELECT id, category, en, zh, note FROM glossary ORDER BY id'
+    'SELECT id, category, en, zh, note, aliases FROM glossary ORDER BY id'
   ).all() as GlossaryEntry[]
   loadGlossary(terms)
   return terms.length
@@ -33,10 +34,9 @@ export function getAllTerms(): GlossaryEntry[] {
  */
 export function filterTermsForSegment(enText: string): GlossaryEntry[] {
   if (!enText) return []
-  const lower = enText.toLowerCase()
+  const lower = enText.normalize('NFC').toLowerCase()
   return allTerms.filter((t) => {
-    if (!t.en) return false
-    return lower.includes(t.en.toLowerCase())
+    return sourceTerms(t).some(term => lower.includes(term.normalize('NFC').toLowerCase()))
   })
 }
 
@@ -79,6 +79,6 @@ export function checkTermConflicts(
 export function formatTermsForPrompt(terms: GlossaryEntry[]): string {
   if (terms.length === 0) return '（本段无既定术语）'
   return terms
-    .map((t) => `- ${t.en} → ${t.zh}` + (t.note ? `（${t.note}）` : ''))
+    .map((t) => `- ${sourceTerms(t).join(" / ")} → ${t.zh}` + (t.note ? `（${t.note}）` : ''))
     .join('\n')
 }

@@ -66,7 +66,8 @@ CREATE TABLE IF NOT EXISTS glossary (
   category  TEXT NOT NULL DEFAULT '其他',
   en        TEXT NOT NULL,
   zh        TEXT NOT NULL,
-  note      TEXT NOT NULL DEFAULT ''
+  note      TEXT NOT NULL DEFAULT '',
+  aliases   TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_glossary_en ON glossary(en);
 

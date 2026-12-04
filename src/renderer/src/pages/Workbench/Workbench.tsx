@@ -378,14 +378,13 @@ export default function Workbench({ onOpenSettings, onManageProjects }: Props) {
       <header className="flex min-h-12 flex-none flex-wrap items-center gap-2 border-b bg-white px-4 py-1">
         <span className="font-medium">进度</span>
         <div className="flex items-center gap-2 text-sm text-neutral-600">
-          <div className="h-2 w-40 overflow-hidden rounded-full bg-neutral-200">
-            <div
-              className="h-full bg-para-done transition-all"
-              style={{ width: `${progress.percent}%` }}
-            />
+          <div role="img" aria-label={`通过 ${progress.done} 段，待审 ${doingCount} 段，存疑 ${progress.review} 段，待译 ${todoCount} 段，共 ${progress.total} 段`} title={`绿色：通过 ${progress.done} · 蓝色：待审 ${doingCount} · 橙色：存疑 ${progress.review} · 灰色：待译 ${todoCount}`} className="flex h-3 w-40 shrink-0 overflow-hidden rounded-full bg-neutral-200">
+            <div className="h-full bg-para-done transition-all" style={{ width: `${progress.total ? progress.done / progress.total * 100 : 0}%` }} />
+            <div className="h-full bg-blue-500 transition-all" style={{ width: `${progress.total ? doingCount / progress.total * 100 : 0}%` }} />
+            <div className="h-full bg-para-review transition-all" style={{ width: `${progress.total ? progress.review / progress.total * 100 : 0}%` }} />
           </div>
           <span>
-            {progress.done}/{progress.total}段 {progress.percent}%
+            <span className="text-emerald-700">通过 {progress.done}/{progress.total}段 {progress.percent}%</span>
             {progress.review > 0 && (
               <button
                 title="只看存疑段落"

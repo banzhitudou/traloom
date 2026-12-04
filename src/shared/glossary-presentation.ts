@@ -1,4 +1,4 @@
-import { containsWholeTerm, inferCurrentTranslations, termForms } from './glossary-check'
+import { sourceTerms, containsWholeTerm, inferCurrentTranslations, termForms } from './glossary-check'
 
 export interface TextPart { text: string; highlighted: boolean }
 
@@ -43,10 +43,10 @@ export function highlightTerms(text: string, terms: string[], wholeTerm = false)
 }
 
 export function suggestOldTranslations(
-  rows: { enText: string; zhText: string }[], entry: { en: string; zh: string }, history: string[] = []
+  rows: { enText: string; zhText: string }[], entry: { en: string; zh: string; aliases?: string }, history: string[] = []
 ): { text: string; count: number }[] {
-  const matching = rows.filter(row => containsWholeTerm(row.enText, entry.en))
-  const candidates = [...new Set([...history.map(text => text.trim()), ...matching.flatMap(row => inferCurrentTranslations(row.enText, row.zhText, entry))])]
+  const matching = rows.filter(row => sourceTerms(entry).some(term => containsWholeTerm(row.enText, term)))
+  const candidates = [...new Set([...history.map(text => text.trim()), ...matching.flatMap(row => sourceTerms(entry).flatMap(en => inferCurrentTranslations(row.enText, row.zhText, { en, zh: entry.zh })))])]
   return candidates.filter(text => text && text !== entry.zh.trim()).map(text => ({
     text, count: matching.filter(row => replaceOldTranslations(row.zhText, [text], entry.zh) !== row.zhText).length
   })).filter(candidate => candidate.count > 0).sort((a, b) => b.count - a.count || a.text.localeCompare(b.text))

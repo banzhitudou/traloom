@@ -39,6 +39,7 @@ export type GlossaryCategory = string
 
 /** 术语条目（对应 glossary 表） */
 export interface GlossaryEntry {
+  aliases?: string
   id: number
   category: GlossaryCategory
   en: string
@@ -47,6 +48,7 @@ export interface GlossaryEntry {
 }
 
 export interface GlossaryInput {
+  aliases?: string
   en: string
   zh: string
   category: string
@@ -56,6 +58,7 @@ export interface GlossaryInput {
 export type GlossaryReviewStatus = 'pending' | 'replaced' | 'kept' | 'review'
 
 export interface GlossaryImpact {
+  aliases?: string
   id: number
   changeId: number
   paragraphId: number

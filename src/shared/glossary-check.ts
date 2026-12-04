@@ -53,12 +53,33 @@ function wholeTermSpans(text: string, term: string): { start: number; end: numbe
   return spans
 }
 
-export function countIndependentTerm(text: string, term: string, entries: Pick<GlossaryEntry, 'en'>[]): number {
+export type SourceTerm = Pick<GlossaryEntry, 'en' | 'aliases'>
+
+export function sourceTerms(entry: SourceTerm): string[] {
+  const seen = new Set<string>()
+  return [entry.en, ...(entry.aliases ?? '').split(/\r?\n/)].map(term => term.trim()).filter(term => {
+    const key = term.normalize('NFC').replace(/\s+/gu, ' ').toLocaleLowerCase()
+    if (!key || seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
+export function countGlossaryOccurrences(text: string, entry: SourceTerm, entries: SourceTerm[] = []): number {
+  const spans = sourceTerms(entry).flatMap(term => independentTermSpans(text, term, [...entries, entry]))
+  return new Set(spans.map(span => `${span.start}:${span.end}`)).size
+}
+
+export function countIndependentTerm(text: string, term: string, entries: SourceTerm[]): number {
+  return independentTermSpans(text, term, entries).length
+}
+
+function independentTermSpans(text: string, term: string, entries: SourceTerm[]) {
   const spans = wholeTermSpans(text, term)
-  if (!spans.length) return 0
-  const covering = entries.filter(entry => containsWholeTerm(entry.en, term))
-    .flatMap(entry => wholeTermSpans(text, entry.en))
-  return spans.filter(span => !covering.some(other => other.start <= span.start && other.end >= span.end && other.end - other.start > span.end - span.start)).length
+  if (!spans.length) return spans
+  const covering = entries.flatMap(sourceTerms).filter(other => other !== term && containsWholeTerm(other, term))
+    .flatMap(other => wholeTermSpans(text, other))
+  return spans.filter(span => !covering.some(other => other.start <= span.start && other.end >= span.end && other.end - other.start > span.end - span.start))
 }
 
 export interface GlossaryConsistencyMatch {
@@ -76,7 +97,7 @@ export interface GlossaryAcceptance {
   zhText: string
 }
 
-export function isGlossaryAccepted(paragraph: Pick<Paragraph, 'id' | 'enText' | 'zhText'>, entry: Pick<GlossaryEntry, 'en' | 'zh'> & { id?: number }, acceptances: GlossaryAcceptance[]): boolean {
+export function isGlossaryAccepted(paragraph: Pick<Paragraph, 'id' | 'enText' | 'zhText'>, entry: Pick<GlossaryEntry, 'en' | 'zh' | 'aliases'> & { id?: number }, acceptances: GlossaryAcceptance[]): boolean {
   return acceptances.some(item => (entry.id === undefined || item.glossaryId === entry.id) && item.paragraphId === paragraph.id && item.en === entry.en && item.zh === entry.zh && item.enText === paragraph.enText && item.zhText === paragraph.zhText && !!paragraph.zhText.trim())
 }
 
@@ -97,7 +118,7 @@ export function inferCurrentTranslations(enText: string, zhText: string, entry: 
   const standard = entry.zh.trim()
   const candidates = new Set<string>()
   // A standalone source term can be aligned to its standalone translation without guessing a span in a sentence.
-  if (enText.normalize('NFC').trim() === entry.en.normalize('NFC').trim() &&
+  if (normalized(enText).trim() === normalized(entry.en).trim() &&
       /^[\p{Script=Han}·•・．.\s-]{1,40}$/u.test(zhText.trim()) && zhText.trim() !== standard) candidates.add(zhText.trim())
   const parts = standard.split(/[·•・．.]/u)
   // Anchor a distinctive name stem and a noun ending; do not infer arbitrary Chinese sentence spans.
@@ -144,12 +165,14 @@ export interface GlossaryConsistencyAction {
   paragraphs: Pick<Paragraph, 'id' | 'enText' | 'zhText' | 'status'>[]
 }
 
-export function checkGlossaryConsistency(paragraphs: Paragraph[], entry: Pick<GlossaryEntry, 'en' | 'zh'> & { id?: number }, acceptances: GlossaryAcceptance[] = [], entries: Pick<GlossaryEntry, 'en'>[] = []): GlossaryConsistencyMatch[] {
-  const containingEntries = entries.filter(other => containsWholeTerm(other.en, entry.en))
+export function checkGlossaryConsistency(paragraphs: Paragraph[], entry: SourceTerm & Pick<GlossaryEntry, 'zh'> & { id?: number }, acceptances: GlossaryAcceptance[] = [], entries: SourceTerm[] = []): GlossaryConsistencyMatch[] {
+  const terms = sourceTerms(entry)
+  const covering = [...entries, entry].flatMap(sourceTerms).filter(other => terms.some(term => containsWholeTerm(other, term))).map(en => ({ en }))
   return paragraphs.flatMap((paragraph, index) => {
-    if (!countIndependentTerm(paragraph.enText, entry.en, containingEntries)) return []
+    const matched = terms.filter(term => countIndependentTerm(paragraph.enText, term, covering))
+    if (!matched.length) return []
     const zh = paragraph.zhText.normalize('NFC')
-    const currentTranslations = inferCurrentTranslations(paragraph.enText, paragraph.zhText, entry)
+    const currentTranslations = [...new Set(matched.flatMap(en => inferCurrentTranslations(paragraph.enText, paragraph.zhText, { en, zh: entry.zh })))]
     return [{ paragraph, sequence: index + 1, currentTranslations, state: !zh.trim() ? 'untranslated' : isGlossaryAccepted(paragraph, entry, acceptances) ? 'accepted' : !currentTranslations.length && zh.includes(entry.zh.normalize('NFC').trim()) ? 'standard' : 'check' } as GlossaryConsistencyMatch]
   })
 }

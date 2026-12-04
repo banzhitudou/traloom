@@ -9,7 +9,7 @@ db.pragma('recursive_triggers = ON')
 db.exec(`INSERT INTO paragraph(id,page_idx,type,en_text,zh_text,status,sort_order) VALUES
   (1,0,'paragraph','Rice is food.','初稿','doing',1),(2,0,'paragraph','Maize is food.','玉米','todo',2);
   INSERT INTO paragraph_note VALUES(1,'旧备注');
-  INSERT INTO glossary VALUES(1,'术语','Rice','大米','');
+  INSERT INTO glossary (id,category,en,zh,note) VALUES(1,'术语','Rice','大米','');
   INSERT INTO project_meta VALUES('style_guide_text','儿童读物');`)
 const events = () => db.prepare('SELECT * FROM revision_event ORDER BY id').all() as Record<string, unknown>[]
 const last = () => revisionRow(events().at(-1)!, db)

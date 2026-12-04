@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Pencil, Trash2 } from 'lucide-react'
 import { api, REVISION_CHANGED } from '@renderer/lib/ipc'
 import type { GlossaryEntry, GlossaryImpact, GlossaryInput, Paragraph, VocabularySuggestion } from '@shared/types'
-import { checkGlossaryConsistency, glossaryCategoryOptions, isGlossaryAccepted, type GlossaryAcceptance, type GlossaryConsistencyMatch } from '@shared/glossary-check'
+import { sourceTerms, checkGlossaryConsistency, glossaryCategoryOptions, isGlossaryAccepted, type GlossaryAcceptance, type GlossaryConsistencyMatch } from '@shared/glossary-check'
 import { formatParagraphNumbers } from '@shared/paragraph-numbering'
 import { formatBookPageLabel } from '@shared/book-page-label'
 import GlossaryAuditPanel from './GlossaryAuditPanel'
@@ -60,10 +60,10 @@ export default function GlossaryPanel({ onSelectParagraph, onProjectChanged }: P
   const [auditOpen, setAuditOpen] = useState(false)
   const [editFromAudit, setEditFromAudit] = useState(false)
   const categoryOptions = glossaryCategoryOptions(categories)
-  const impactApproved = (impact: GlossaryImpact) => isGlossaryAccepted({ id: impact.paragraphId, enText: impact.enText, zhText: impact.zhText }, { en: impact.newEn, zh: impact.newZh }, acceptances)
+  const impactApproved = (impact: GlossaryImpact) => isGlossaryAccepted({ id: impact.paragraphId, enText: impact.enText, zhText: impact.zhText }, { en: impact.newEn, zh: impact.newZh, aliases: impact.aliases }, acceptances)
   const impactUsesStandard = (impact: GlossaryImpact) => checkGlossaryConsistency([
     { id: impact.paragraphId, enText: impact.enText, zhText: impact.zhText } as Paragraph
-  ], { en: impact.newEn, zh: impact.newZh })[0]?.state === 'standard'
+  ], { en: impact.newEn, zh: impact.newZh, aliases: impact.aliases })[0]?.state === 'standard'
 
   const checkTerm = async (entry: GlossaryEntry, onlyPending = false) => {
     if (checkingId !== null) return
@@ -194,7 +194,7 @@ export default function GlossaryPanel({ onSelectParagraph, onProjectChanged }: P
     setAuditOpen(false)
     setSource('project')
     setEditingId(entry.id)
-    setForm({ en: entry.en, zh: entry.zh, category: entry.category, note: entry.note })
+    setForm({ en: entry.en, zh: entry.zh, category: entry.category, note: entry.note, aliases: entry.aliases })
     setShowForm(true)
     setImpactChangeId(null)
     setMessage('')
@@ -220,7 +220,7 @@ export default function GlossaryPanel({ onSelectParagraph, onProjectChanged }: P
     }
     const approved = await api.listGlossaryAcceptances()
     setAcceptances(approved)
-    next = next.map(impact => ({ ...impact, reviewStatus: isGlossaryAccepted({ id: impact.paragraphId, enText: impact.enText, zhText: impact.zhText }, { en: impact.newEn, zh: impact.newZh }, approved) ? 'kept' : impact.reviewStatus === 'kept' ? 'pending' : impact.reviewStatus }))
+    next = next.map(impact => ({ ...impact, reviewStatus: isGlossaryAccepted({ id: impact.paragraphId, enText: impact.enText, zhText: impact.zhText }, { en: impact.newEn, zh: impact.newZh, aliases: impact.aliases }, approved) ? 'kept' : impact.reviewStatus === 'kept' ? 'pending' : impact.reviewStatus }))
     setImpacts(next)
     if (!appendReplacement) {
       const first = next[0]
@@ -448,7 +448,7 @@ export default function GlossaryPanel({ onSelectParagraph, onProjectChanged }: P
           <button type="button" onClick={() => onSelectParagraph?.(paragraph.id)} className="text-blue-600 hover:underline">{formatParagraphNumbers(sequence, paragraph.id)} · PDF {paragraph.pageIdx + 1}{bookLabel(paragraph.pageIdx)}</button>
           <span className={state === 'standard' || state === 'accepted' ? 'text-emerald-700' : state === 'check' ? 'text-amber-700' : 'text-neutral-500'}>{state === 'standard' ? '已采用标准译名' : state === 'accepted' ? '已认可此处译名' : state === 'check' ? '译文未采用标准译名' : '尚无译文'}</span>
         </div>
-        <p className="selectable mt-2 whitespace-pre-wrap break-words text-xs leading-relaxed text-neutral-600"><HighlightedTerm text={paragraph.enText} terms={[consistencyEntry.en]} source /></p>
+        <p className="selectable mt-2 whitespace-pre-wrap break-words text-xs leading-relaxed text-neutral-600"><HighlightedTerm text={paragraph.enText} terms={sourceTerms(consistencyEntry)} source /></p>
         <p onMouseUp={event => selectOldTranslation(event.currentTarget)} onKeyUp={event => { if (event.key === 'Shift') selectOldTranslation(event.currentTarget) }} className="selectable mt-2 whitespace-pre-wrap break-words bg-neutral-50 p-2 text-xs leading-relaxed"><HighlightedTerm text={paragraph.zhText || '（尚无译文）'} terms={[consistencyEntry.zh, ...(state === 'accepted' ? currentTranslations : [])]} warnings={state === 'accepted' ? [] : [...oldSuggestions.map(item => item.text), ...replacementNames, ...currentTranslations].filter(name => name !== consistencyEntry.zh)} /></p>
         {state !== 'accepted' && currentTranslations.length > 0 && <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-neutral-600">
           <span>识别到当前译名：</span>
@@ -473,7 +473,7 @@ export default function GlossaryPanel({ onSelectParagraph, onProjectChanged }: P
   if (impactChangeId !== null) {
     const pending = impacts.filter((impact) => impact.reviewStatus === 'pending').length
     const safe = impacts.filter(impact => impact.reviewStatus === 'pending' && replaceOldTranslations(impact.zhText, replacementNames, impact.newZh) !== impact.zhText).length
-    const suggestions = impacts[0] ? suggestOldTranslations(impacts.filter(impact => impact.reviewStatus === 'pending'), { en: impacts[0].newEn, zh: impacts[0].newZh }, oldSuggestions.map(item => item.text)) : []
+    const suggestions = impacts[0] ? suggestOldTranslations(impacts.filter(impact => impact.reviewStatus === 'pending'), { en: impacts[0].newEn, zh: impacts[0].newZh, aliases: impacts[0].aliases }, oldSuggestions.map(item => item.text)) : []
     return (
       <div className="min-h-full">
         <div className="sticky -top-3 z-10 -mx-3 -mt-3 border-b bg-white px-3 py-3">
@@ -506,7 +506,7 @@ export default function GlossaryPanel({ onSelectParagraph, onProjectChanged }: P
                 </button>
                 <span className={`ml-auto ${impactApproved(impact) || impactUsesStandard(impact) ? 'text-emerald-700' : ''}`}>{impactApproved(impact) ? (impactUsesStandard(impact) ? '已确认无须修改' : '已认可此处译名') : impact.reviewStatus === 'pending' ? (impactUsesStandard(impact) ? '已采用标准译名，待确认' : '待确认') : impact.reviewStatus === 'replaced' ? '已替换' : impact.reviewStatus === 'kept' ? '已保留' : '已标疑'}</span>
               </div>
-              <p className="selectable mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-neutral-600"><HighlightedTerm text={impact.enText} terms={[impact.oldEn, impact.newEn]} source /></p>
+              <p className="selectable mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-neutral-600"><HighlightedTerm text={impact.enText} terms={[impact.oldEn, ...sourceTerms({ en: impact.newEn, aliases: impact.aliases })]} source /></p>
               <p onMouseUp={event => selectOldTranslation(event.currentTarget)} onKeyUp={event => { if (event.key === 'Shift') selectOldTranslation(event.currentTarget) }} className="selectable mt-1 whitespace-pre-wrap break-words bg-neutral-50 p-2 text-xs leading-relaxed text-neutral-800"><HighlightedTerm text={impact.zhText || '（尚无译文）'} terms={[impact.newZh, ...(impactApproved(impact) ? oldSuggestions.map(item => item.text) : [])]} warnings={impactApproved(impact) ? [] : [...oldSuggestions.map(item => item.text), ...replacementNames].filter(name => name !== impact.newZh)} /></p>
               {!impactApproved(impact) && replaceOldTranslations(impact.zhText, replacementNames, impact.newZh) !== impact.zhText && <div className="mt-2 border-l-2 border-blue-500 bg-blue-50 p-2 text-xs">
                 <span className="text-blue-700">替换预览</span>
@@ -606,6 +606,9 @@ export default function GlossaryPanel({ onSelectParagraph, onProjectChanged }: P
               <input value={form.zh} onChange={(event) => setForm((current) => ({ ...current, zh: event.target.value }))} className="mt-1 w-full rounded border bg-white px-2 py-1.5 text-xs text-neutral-800" />
             </label>
           </div>
+          <label className="mt-2 block text-[11px] text-neutral-500">其他原文写法（可选，每行一个）
+            <textarea rows={2} value={form.aliases ?? ''} onChange={event => setForm(current => ({ ...current, aliases: event.target.value }))} className="mt-1 w-full rounded border bg-white px-2 py-1.5 text-xs text-neutral-800" />
+          </label>
           <div className="mt-2 grid grid-cols-2 gap-2">
             <label className="block text-[11px] text-neutral-500">分类
               <input aria-label="分类" value={form.category} placeholder="输入分类" onChange={(event) => setForm((current) => ({ ...current, category: event.target.value }))} className="mt-1 w-full rounded border bg-white px-2 py-1.5 text-xs text-neutral-800" />
@@ -638,6 +641,7 @@ export default function GlossaryPanel({ onSelectParagraph, onProjectChanged }: P
                 <div className="flex items-start gap-2">
                   <div className="min-w-0 flex-1">
                     <div className="text-sm"><span className="font-medium text-neutral-800">{entry.en}</span><span className="mx-2 text-neutral-300">→</span><span>{entry.zh}</span></div>
+                    {entry.aliases && <div className="break-words text-xs text-neutral-500">其他写法：{sourceTerms(entry).slice(1).join('、')}</div>}
                     <div className="mt-1 text-[10px] text-neutral-400">{entry.category}{entry.note ? ` · ${entry.note}` : ''}</div>
                   </div>
                   <button type="button" onClick={() => openEdit(entry)} title="编辑术语" className="h-7 w-7 rounded text-neutral-400 hover:bg-neutral-100 hover:text-blue-600">✎</button>
